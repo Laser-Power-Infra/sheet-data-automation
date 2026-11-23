@@ -200,6 +200,21 @@ async function send(kind, file, apply) {
   return data;
 }
 
+// One line about the "Monthly and Quarterly Circular" form row for this PDF.
+function formLine(f) {
+  if (!f) return "";
+  const what = `${esc(f.type)} · ${esc(f.month)} ${f.year}`;
+  const link = f.link ? ` <a href="${esc(f.link)}" target="_blank" rel="noopener">open PDF</a>` : "";
+  if (f.status === "already")
+    return `<div class="banner info">Form: already logged as ${what}${f.row ? ` (row ${f.row}${
+      f.timestamp ? ", " + esc(f.timestamp) : ""})` : ""}.${link}</div>`;
+  if (f.status === "added") return `<div class="banner ok">Form: logged as ${what}.${link}</div>`;
+  if (f.status === "failed")
+    return `<div class="banner err">Form log failed: ${esc(f.error || "unknown error")}. The cells were written;
+      submit this PDF in the Google Form by hand.</div>`;
+  return `<div class="banner warn">Form: not logged yet. Apply will log it as ${what}.</div>`;
+}
+
 function build(section) {
   const band = document.createElement("section");
   band.className = "band t-" + section.tone;
@@ -255,11 +270,18 @@ function buildSlot(section, bandTone) {
       (r.missing ? `<div class="banner warn">${r.missing} date(s) have no sheet row and will be skipped: ${
         esc(r.missing_dates.join(", "))}</div>` : "") +
       (r.rows ? `<div class="scroll"><table><tr><th>Date</th><th>Row</th><th>Changes</th></tr>${rows}</table></div>`
-              : `<div class="banner info">The sheet already matches this PDF.</div>`));
-    toast(r.rows ? `Checked: ${r.cells} cell(s) will change.` : "Checked: nothing to change.",
+              : `<div class="banner info">The sheet already matches this PDF.</div>`) +
+      formLine(r.form));
+    const logPending = !!(r.form && r.form.status === "pending");
+    const done = !r.rows && !logPending;
+    toast(r.rows ? `Checked: ${r.cells} cell(s) will change.`
+          : done ? "Checked: this PDF is already fully uploaded." : "Checked: cells match; form log missing.",
           r.rows ? "info" : "success");
     if (r.missing) toast(`${r.missing} date(s) have no sheet row and will be skipped.`, "warning");
-    if (r.rows) { card.dataset.ready = "1"; applyBtn.textContent = `Apply ${r.cells} cells`; }
+    if (!done) {
+      card.dataset.ready = "1";
+      applyBtn.textContent = r.rows ? `Apply ${r.cells} cells` + (logPending ? " + log form" : "") : "Log to form";
+    }
     setBusy(false);
   }
 
@@ -270,7 +292,9 @@ function buildSlot(section, bandTone) {
     if (r && !r.failed) {
       toast(`Applied ${r.cells} cell(s) across ${r.rows} row(s) to ${r.tab}.`, "success", 9000);
       reset();
-      show(`<div class="banner ok"><b>Applied.</b> ${r.cells} cell(s) written to ${esc(r.tab)}.</div>`);
+      show(`<div class="banner ok"><b>Applied.</b> ${r.cells} cell(s) written to ${esc(r.tab)}.</div>` +
+           formLine(r.form));
+      if (r.form && r.form.status === "failed") toast("Cells written, but the form log failed.", "error", 9000);
     } else { setBusy(false); }
   });
   clearBtn.addEventListener("click", reset);

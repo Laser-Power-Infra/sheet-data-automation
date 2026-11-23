@@ -202,7 +202,7 @@ def upload_circular(
         )
     try:
         with exclusive():
-            result = run_import(kind, data, apply=apply)
+            result = run_import(kind, data, apply=apply, filename=file.filename or f"{kind}.pdf")
     except ParseError as exc:
         # User-fixable (wrong/odd PDF): 422, not a server fault.
         LOGGER.warning("Upload %s rejected: %s", kind, exc)

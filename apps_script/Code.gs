@@ -8,12 +8,21 @@
  *   RESPONSE_SHEET_ID  spreadsheet that receives one row per circular
  *                      1qATwj8rCRpyzpto_-ErKEbjKrEVEfAp0DLGJE7K47Go
  *   RESPONSE_TAB       tab name inside that spreadsheet: Form Responses 3
+ *   MONTHLY_FOLDER_ID  Drive folder of the "Monthly and Quarterly Circular" form
+ *                      1ljJFds6NMN1MPxOioA0f8ZpF_adSbIyJK_7MWggwFwcslzH7uo4uEQgL9WlcJGcBIL55F5ZY
+ *   MONTHLY_TAB        that form's response tab: Form Responses 1
  *
  * Deploy > New deployment > Web app: Execute as "Me", Who has access "Anyone".
  * Copy the /exec URL into FORM_WEBHOOK_URL in .env.
+ * After editing: Deploy > Manage deployments > Edit > New version (same /exec URL).
  */
 
-var ALLOWED_TYPES = ['Nalco', 'Balco', 'Hindalco'];
+var DAILY_TYPES = ['Nalco', 'Balco', 'Hindalco'];
+// Uploaded from the circular UI (CACMAI / IEEMA importers); same names as the form's choices.
+var MONTHLY_TYPES = ['IEEMA Cable', 'Ieema Conductor', 'Cacmai-LOT 1', 'Cacmai-LOT 2'];
+var ALLOWED_TYPES = DAILY_TYPES.concat(MONTHLY_TYPES);
+var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
 var MAX_BASE64_LENGTH = 28 * 1024 * 1024; // ~20 MB decoded
 var DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -78,17 +87,34 @@ function doPost(e) {
   }
 
   try {
-    var folder = DriveApp.getFolderById(props.getProperty('UPLOAD_FOLDER_ID'));
+    var monthly = MONTHLY_TYPES.indexOf(body.type) >= 0;
+    var sheet = SpreadsheetApp.openById(props.getProperty('RESPONSE_SHEET_ID'))
+      .getSheetByName(props.getProperty(monthly ? 'MONTHLY_TAB' : 'RESPONSE_TAB'));
+    if (!sheet) {
+      return reply_({ ok: false, error: 'response tab not found' });
+    }
+
+    var monthName = MONTH_NAMES[month - 1];
+    if (monthly) {
+      // Safety net under the lock; the uploader already checks this before applying.
+      var existing = findMonthlyRow_(sheet, body.type, year, monthName);
+      if (existing) {
+        return reply_({ ok: true, duplicate: true, url: existing });
+      }
+    }
+
+    var folder = DriveApp.getFolderById(props.getProperty(monthly ? 'MONTHLY_FOLDER_ID' : 'UPLOAD_FOLDER_ID'));
     if (!folder) {
       return reply_({ ok: false, error: 'upload folder not found' });
     }
     var blob = Utilities.newBlob(bytes, 'application/pdf', String(body.filename));
     var file = folder.createFile(blob);
 
-    var sheet = SpreadsheetApp.openById(props.getProperty('RESPONSE_SHEET_ID'))
-      .getSheetByName(props.getProperty('RESPONSE_TAB'));
-    if (!sheet) {
-      return reply_({ ok: false, error: 'response tab not found' });
+    if (monthly) {
+      var link = 'https://drive.google.com/open?id=' + file.getId();
+      // Form Responses 1 order: Timestamp, Email Address, year, Month, Type of Circular, link attachment
+      sheet.appendRow([new Date(), '', String(year), monthName, body.type, link]);
+      return reply_({ ok: true, url: link });
     }
     // Same column order as the old form: Timestamp, Circular Type, Upload Circular, Select Date
     sheet.appendRow([new Date(), body.type, file.getUrl(), circularDate]);
@@ -100,6 +126,20 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function findMonthlyRow_(sheet, type, year, monthName) {
+  var last = sheet.getLastRow();
+  if (last < 2) return null;
+  var rows = sheet.getRange(2, 3, last - 1, 4).getDisplayValues(); // C:F = year, Month, Type, link
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === String(year) &&
+        String(rows[i][1]).trim().toLowerCase() === monthName.toLowerCase() &&
+        String(rows[i][2]).trim().toLowerCase() === type.toLowerCase()) {
+      return rows[i][3] || 'row ' + (i + 2);
+    }
+  }
+  return null;
 }
 
 function reply_(payload) {

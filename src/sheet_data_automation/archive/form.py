@@ -41,13 +41,26 @@ def submit_form(
         pdf_bytes = pdf_path.read_bytes()
     except OSError as exc:
         raise FormError(f"Could not read PDF {pdf_path}: {exc}") from exc
+    submit_pdf(config, form_type, form_date, pdf_path.name, pdf_bytes)
+
+
+def submit_pdf(
+    config: ArchiveConfig,
+    form_type: str,
+    form_date: dt.date,
+    filename: str,
+    pdf_bytes: bytes,
+) -> dict:
+    """Upload PDF bytes via the webhook; returns its JSON reply ({ok, url, duplicate?})."""
+    if not webhook_configured(config):
+        raise FormAuthError("FORM_WEBHOOK_URL and FORM_WEBHOOK_TOKEN must be set")
 
     payload = json.dumps(
         {
             "token": config.webhook_token,
             "type": form_type,
             "date": form_date.isoformat(),
-            "filename": pdf_path.name,
+            "filename": filename,
             "pdf_base64": base64.b64encode(pdf_bytes).decode("ascii"),
         }
     ).encode("utf-8")
@@ -58,7 +71,7 @@ def submit_form(
         method="POST",
     )
 
-    LOGGER.info("Uploading %s circular %s", form_type, pdf_path.name)
+    LOGGER.info("Uploading %s circular %s", form_type, filename)
     # Apps Script answers with a 302 to googleusercontent.com; urllib follows it as GET.
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
@@ -84,3 +97,4 @@ def submit_form(
         raise FormError(f"Webhook error: {error}")
 
     LOGGER.info("Circular uploaded for %s: %s", form_type, result.get("url"))
+    return result

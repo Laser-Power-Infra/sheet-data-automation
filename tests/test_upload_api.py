@@ -37,12 +37,24 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         return {"dates": len(rows), "rows": 1, "cells": 2, "missing": 0,
                 "missing_dates": [], "preview": [{"date": "2026-10-01", "row": 5, "changes": {"C": 1}}]}
 
+    submitted: list[tuple] = []
+    form_rows = [["Timestamp", "Email Address", "year", "Month", "Type of Circular", "link attachment"]]
+
+    def fake_submit(_config, form_type, month, filename, data):
+        submitted.append((form_type, month, filename))
+        return {"ok": True, "url": "https://drive.google.com/open?id=new"}
+
     monkeypatch.setattr(importers, "open_worksheet", lambda *_a, **_k: FakeSheet())
     monkeypatch.setattr(importers, "load_app_config", lambda: object())
     monkeypatch.setattr(importers, "sync_rows", fake_sync)
+    monkeypatch.setattr(importers, "_read_form_rows", lambda _app: form_rows)
+    monkeypatch.setattr(importers, "load_archive_config", lambda: object())
+    monkeypatch.setattr(importers, "submit_pdf", fake_submit)
     test_client = TestClient(app)
     test_client.sync_calls = calls  # type: ignore[attr-defined]
     test_client.formats = formats  # type: ignore[attr-defined]
+    test_client.submitted = submitted  # type: ignore[attr-defined]
+    test_client.form_rows = form_rows  # type: ignore[attr-defined]
     return test_client
 
 
@@ -98,11 +110,74 @@ def test_valid_pdf_validate_then_apply(client: TestClient, kind: str) -> None:
     assert client.sync_calls == [False]  # type: ignore[attr-defined]
     assert client.formats == []  # type: ignore[attr-defined]
 
+    form = check.json()["form"]
+    if kind == "ieema-mvcc":
+        assert form is None
+    else:
+        assert form["status"] == "pending"
+    assert client.submitted == []  # type: ignore[attr-defined]  # preview never logs
+
     done = _post(client, kind, data, apply=True)
     assert done.status_code == 200
     assert client.sync_calls == [False, True]  # type: ignore[attr-defined]
     if kind == "ieema-mvcc":
         assert client.formats == [("AD5:AD5", "0.00")]  # type: ignore[attr-defined]
+        assert client.submitted == []  # type: ignore[attr-defined]
+    else:
+        assert done.json()["form"]["status"] == "added"
+        [(form_type, month, filename)] = client.submitted  # type: ignore[attr-defined]
+        assert form_type == form["type"]
+        assert (month.year, month.strftime("%B"), month.day) == (form["year"], form["month"], 1)
+        assert filename == "x.pdf"
+
+
+@pytest.mark.parametrize(
+    ("pdf", "kind", "form_type"),
+    [
+        ("ieema-conductor", "ieema-conductor", "Ieema Conductor"),
+        ("ieema-cables", "ieema-cables", "IEEMA Cable"),
+        ("cacmai", "cacmai", None),
+        ("cacmai-nov", "cacmai", None),
+    ],
+)
+def test_form_type_read_from_real_pdfs(client: TestClient, pdf, kind, form_type) -> None:
+    if not PDFS[pdf].is_file():
+        pytest.skip("sample PDF not available")
+    form = _post(client, kind, PDFS[pdf].read_bytes()).json()["form"]
+    if form_type:
+        assert form["type"] == form_type
+    else:
+        assert form["type"] in ("Cacmai-LOT 1", "Cacmai-LOT 2")
+
+
+def test_already_logged_is_not_submitted_again(client: TestClient) -> None:
+    if not PDFS["ieema-cables"].is_file():
+        pytest.skip("sample PDF not available")
+    data = PDFS["ieema-cables"].read_bytes()
+    form = _post(client, "ieema-cables", data).json()["form"]
+    client.form_rows.append(  # type: ignore[attr-defined]
+        ["11/23/2026 15:16:24", "", str(form["year"]), form["month"], "IEEMA Cable", "https://x"]
+    )
+    check = _post(client, "ieema-cables", data).json()["form"]
+    assert check["status"] == "already" and check["row"] == 2
+    done = _post(client, "ieema-cables", data, apply=True).json()["form"]
+    assert done["status"] == "already"
+    assert client.submitted == []  # type: ignore[attr-defined]
+
+
+def test_form_log_failure_keeps_cells(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    if not PDFS["ieema-cables"].is_file():
+        pytest.skip("sample PDF not available")
+
+    def broken(*_a, **_k):
+        raise importers.FormError("Webhook returned HTTP 500")
+
+    monkeypatch.setattr(importers, "submit_pdf", broken)
+    done = _post(client, "ieema-cables", PDFS["ieema-cables"].read_bytes(), apply=True)
+    assert done.status_code == 200
+    assert client.sync_calls == [True]  # type: ignore[attr-defined]
+    assert done.json()["form"]["status"] == "failed"
+    assert "HTTP 500" in done.json()["form"]["error"]
 
 
 def test_wrong_pdf_in_wrong_card(client: TestClient) -> None:

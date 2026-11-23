@@ -122,6 +122,31 @@ pending entries first. After `FORM_MAX_ATTEMPTS` (default 10) failures an entry 
 still saved and stay pending. Paths are stored relative to `ARCHIVE_ROOT`, so the same
 state works on Windows and in Docker. Pre-existing W: files are never backfilled.
 
+### Monthly circulars from the upload UI (Form Responses 1)
+
+The same webhook also logs circulars uploaded in the UI to the "Monthly and Quarterly
+Circular" form tab (`Form Responses 1`), replacing the manual form entry. Extra Script Properties:
+
+| Name | Value |
+| --- | --- |
+| `MONTHLY_FOLDER_ID` | `1ljJFds6NMN1MPxOioA0f8ZpF_adSbIyJK_7MWggwFwcslzH7uo4uEQgL9WlcJGcBIL55F5ZY` |
+| `MONTHLY_TAB` | `Form Responses 1` |
+
+| UI card | Type of Circular | Month / year from |
+| --- | --- | --- |
+| CACMAI | `Cacmai-LOT 1` / `Cacmai-LOT 2` | `REF: BASIC PRICE INDEX CIRCULAR 07 A –JULY 2026` (an `A` after the number = LOT 2) |
+| IEEMA Conductor | `Ieema Conductor` | month of the daily dates in the PDF |
+| IEEMA Cables | `IEEMA Cable` | month printed in the PDF |
+| IEEMA MVCC | not logged | - |
+
+- The check (preview) reads `Form Responses 1` and shows whether that type + month + year is
+  already logged, next to the cell comparison. If both match, the PDF is already fully uploaded.
+- Apply writes the cells first, then logs the form row (PDF into the folder, row with an
+  `open?id=` link). Already-logged circulars are never logged twice; the script re-checks under its lock.
+- If the form log fails, the cells stay written and the UI says to use the Google Form by hand.
+- A second circular for the same type and month (an amendment) counts as already logged; submit it in the form by hand.
+- After editing `Code.gs`: Deploy > Manage deployments > Edit > **New version** (keeps the `/exec` URL).
+
 ## FastAPI service
 
 The three jobs are exposed by one FastAPI container. `run-all` runs them in order
