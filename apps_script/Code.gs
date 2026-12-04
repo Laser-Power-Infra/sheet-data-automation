@@ -122,7 +122,7 @@ function doPost(e) {
     return reply_({ ok: true, url: file.getUrl() });
   } catch (err) {
     console.error(err);
-    return reply_({ ok: false, error: 'upload failed' });
+    return reply_({ ok: false, error: 'upload failed: ' + (err && err.message ? err.message : err) });
   } finally {
     lock.releaseLock();
   }

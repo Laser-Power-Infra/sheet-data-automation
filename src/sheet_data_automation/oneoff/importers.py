@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,6 +17,8 @@ from ..common.google import open_worksheet, sheet_op
 from ..common.pdftext import extract_text
 from . import cacmai_circular, ieema_cables_circular, ieema_circular, ieema_mvcc_circular
 from .cacmai_circular import sync_rows
+
+LOGGER = logging.getLogger(__name__)
 
 MAX_PDF_BYTES = 10 * 1024 * 1024
 FORM_TAB = "Form Responses 1"  # the "Monthly and Quarterly Circular" Google Form
@@ -221,6 +224,7 @@ def _log_form(form: dict[str, object], month: dt.date, filename: str, data: byte
         reply = submit_pdf(load_archive_config(), str(form["type"]), month, filename, data)
     except (FormError, ConfigError) as exc:
         # The sheet cells are already written; report, don't undo.
+        LOGGER.warning("Form log failed for %s (%s): %s", form["type"], filename, exc)
         return {**form, "status": "failed", "error": str(exc)}
     return {**form, "status": "already" if reply.get("duplicate") else "added", "link": reply.get("url")}
 
